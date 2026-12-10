@@ -91,7 +91,9 @@ process.on('SIGINT', shutdown);
 
 async function main() {
   log.info(`ليندو v${pkg.version} بيبدأ... (${date12()})`);
-  if (!settings.ownerNumbers.length) log.warn('OWNER_NUMBER مش متحدد: مفيش حد هيقدر يستخدم الأوامر');
+  if (!settings.ownerNumbers.length && !settings.ownerLids.length && !state.get('ownerLids', []).length) {
+    log.warn('مفيش OWNER_NUMBER ولا OWNER_LIDS: ابعت !whoami في الخاص وحط الـ LID في OWNER_LIDS');
+  }
   if (!state.get('trackedFiles')) state.set('trackedFiles', updater.listCodeFiles());
   registry.load();
   await sessions.startSession({ name: 'bot', phone: settings.botPhone, onMessage: router.onMessages, onOpen: onBotOpen });

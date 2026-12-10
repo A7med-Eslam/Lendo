@@ -45,9 +45,11 @@ async function toLog(text) {
 
 // الخاص مع الأونر
 async function toOwner(text) {
+  const lid = [...settings.ownerLids, ...state.get('ownerLids', [])][0];
   const n = settings.ownerNumbers[0];
-  if (!n) { log.warn('OWNER_NUMBER مش متحدد'); return false; }
-  await sendText(`${n}@s.whatsapp.net`, text);
+  const jid = lid || (n ? `${n}@s.whatsapp.net` : null);
+  if (!jid) { log.warn('OWNER_NUMBER أو OWNER_LIDS مش متحدد'); return false; }
+  await sendText(jid, text);
   return true;
 }
 

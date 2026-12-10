@@ -8,6 +8,9 @@ const pino = require('pino');
 const { DATA_DIR } = require('../config/settings');
 const log = require('./logger');
 
+let qrcode = null;
+try { qrcode = require('qrcode-terminal'); } catch { /* مش متسطبة */ }
+
 const silent = pino({ level: 'silent' });
 const sessions = new Map();
 let B = null;
@@ -59,11 +62,13 @@ async function startSession({ name, phone, readOnly = false, onMessage, onOpen, 
       if (session.sock !== sock) return;
       const { connection, lastDisconnect, qr } = u;
 
-      // أول ربط: كود Pairing بدل QR
-      if (qr && !sock.authState.creds.registered && !pairingRequested) {
+      // أول ربط: لو BOT_PHONE متحدد -> كود Pairing، ولو فاضي -> QR
+      if (qr && !sock.authState.creds.registered) {
         if (!phone) {
-          log.warn(`[${name}] الحساب مش مربوط ورقمه مش متحدد في BOT_PHONE`);
-        } else {
+          log.info(`📱 امسح الـ QR ده لربط حساب [${name}] (واتساب > الأجهزة المرتبطة > ربط جهاز). بيتجدد كل شوية.`);
+          if (qrcode) qrcode.generate(qr, { small: process.env.QR_FULL !== '1' });
+          else log.warn('مكتبة qrcode-terminal مش متسطبة (npm install)');
+        } else if (!pairingRequested) {
           pairingRequested = true;
           try {
             const code = await sock.requestPairingCode(phone);
