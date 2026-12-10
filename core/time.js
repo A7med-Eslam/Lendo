@@ -16,15 +16,22 @@ function date12(date = new Date()) {
   return `${d} - ${time12(date)}`;
 }
 
+// عدّاد عربي: 1 يوم / يومين / 3-10 أيام / 11+ يوم
+function plural(n, one, two, few, many) {
+  if (n === 1) return `${one}`;
+  if (n === 2) return `${two}`;
+  return n >= 3 && n <= 10 ? `${n} ${few}` : `${n} ${many}`;
+}
+
 function duration(ms) {
   const s = Math.floor(ms / 1000);
   const d = Math.floor(s / 86400);
   const h = Math.floor((s % 86400) / 3600);
   const m = Math.floor((s % 3600) / 60);
   const parts = [];
-  if (d) parts.push(`${d} يوم`);
-  if (h) parts.push(`${h} ساعة`);
-  parts.push(`${m} دقيقة`);
+  if (d) parts.push(plural(d, 'يوم', 'يومين', 'أيام', 'يوم'));
+  if (h) parts.push(plural(h, 'ساعة', 'ساعتين', 'ساعات', 'ساعة'));
+  if (m || !parts.length) parts.push(m ? plural(m, 'دقيقة', 'دقيقتين', 'دقائق', 'دقيقة') : 'أقل من دقيقة');
   return parts.join(' و ');
 }
 

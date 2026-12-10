@@ -1,5 +1,6 @@
 'use strict';
 const state = require('../state');
+const announcer = require('../announcer');
 
 module.exports = {
   name: 'setlog',
@@ -12,5 +13,6 @@ module.exports = {
   async run(ctx) {
     state.set('logGroup', ctx.jid);
     await ctx.reply('✅ تم تعيين الجروب ده كجروب اللوج. من دلوقتي ردود الأوامر وتقارير التحديث هتتبعت هنا.');
+    await announcer.announce(); // لو في ملخص تحديث مأجّل يتبعت دلوقتي
   },
 };
