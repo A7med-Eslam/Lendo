@@ -20,10 +20,27 @@ async function baileys() {
   return B;
 }
 
-async function startSession({ name, phone, readOnly = false, onMessage, onOpen, onClose }) {
+// حسابك الشخصي: واجهة قراءة فقط. أي دالة مش في القايمة دي بترمي خطأ، فمستحيل يتبعت منه أي حاجة.
+const READ_ONLY_ALLOWED = new Set(['ev', 'user', 'authState', 'signalRepository', 'groupFetchAllParticipating', 'groupMetadata']);
+
+function makeReadOnly(sock) {
+  return new Proxy({}, {
+    get(_, prop) {
+      if (typeof prop === 'symbol' || prop === 'then') return undefined;
+      if (READ_ONLY_ALLOWED.has(prop)) {
+        const v = sock[prop];
+        return typeof v === 'function' ? v.bind(sock) : v;
+      }
+      return () => { throw new Error(`READ_ONLY: الحساب ده قراءة فقط (${String(prop)} ممنوعة)`); };
+    },
+    set() { throw new Error('READ_ONLY: ممنوع تعديل الاتصال'); },
+  });
+}
+
+async function startSession({ name, phone, readOnly = false, onMessage, onOpen, onClose, events = {} }) {
   const session = {
     name, readOnly, sock: null, status: 'connecting',
-    connectedAt: null, attempts: 0, stopped: false,
+    connectedAt: null, attempts: 0, stopped: false, api: null,
   };
   sessions.set(name, session);
 
@@ -51,6 +68,7 @@ async function startSession({ name, phone, readOnly = false, onMessage, onOpen, 
 
     const sock = b.default(opts);
     session.sock = sock;
+    session.api = readOnly ? makeReadOnly(sock) : sock;
     session.status = 'connecting';
     let pairingRequested = false;
 
@@ -65,7 +83,7 @@ async function startSession({ name, phone, readOnly = false, onMessage, onOpen, 
       // أول ربط: لو BOT_PHONE متحدد -> كود Pairing، ولو فاضي -> QR
       if (qr && !sock.authState.creds.registered) {
         if (!phone) {
-          log.info(`📱 امسح الـ QR ده لربط حساب [${name}] (واتساب > الأجهزة المرتبطة > ربط جهاز). بيتجدد كل شوية.`);
+          log.info(`📱 امسح الـ QR ده من واتساب ${readOnly ? 'حسابك الشخصي (قراءة فقط)' : 'حساب البوت'} لربط [${name}] (الأجهزة المرتبطة > ربط جهاز). بيتجدد كل شوية.`);
           if (qrcode) qrcode.generate(qr, { small: process.env.QR_FULL !== '1' });
           else log.warn('مكتبة qrcode-terminal مش متسطبة (npm install)');
         } else if (!pairingRequested) {
@@ -111,9 +129,16 @@ async function startSession({ name, phone, readOnly = false, onMessage, onOpen, 
     sock.ev.on('messages.upsert', async (ev) => {
       if (session.sock !== sock || !onMessage) return;
       try {
-        await onMessage({ session, sock: readOnly ? null : sock, readSock: sock, messages: ev.messages, type: ev.type });
+        await onMessage({ session, sock: readOnly ? null : sock, readSock: session.api, messages: ev.messages, type: ev.type });
       } catch (e) { log.error(`[${name}] معالجة الرسايل`, e); }
     });
+
+    for (const [evName, fn] of Object.entries(events)) {
+      sock.ev.on(evName, async (payload) => {
+        if (session.sock !== sock) return;
+        try { await fn(payload, { session, readSock: session.api }); } catch (e) { log.error(`[${name}] ${evName}`, e); }
+      });
+    }
   }
 
   await connect();
@@ -134,8 +159,7 @@ function getSock(name) {
 function getReadApi(name) {
   const s = sessions.get(name);
   if (!s || !s.sock) throw new Error(`الحساب ${name} مش متصل`);
-  const sock = s.sock;
-  return { groups: async () => Object.values(await sock.groupFetchAllParticipating()), user: sock.user };
+  return s.api;
 }
 
 async function stopAll() {
@@ -145,4 +169,4 @@ async function stopAll() {
   }
 }
 
-module.exports = { startSession, get, getSock, getReadApi, stopAll };
+module.exports = { startSession, get, getSock, getReadApi, stopAll, makeReadOnly };

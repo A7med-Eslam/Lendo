@@ -37,6 +37,9 @@ module.exports = {
   prefix: '!',
 
   botPhone: digits(env.BOT_PHONE),
+  // حسابك الشخصي (قراءة فقط) لجزء المذاكرة. بيشتغل بس لو ENABLE_MAIN=1
+  enableMain: env.ENABLE_MAIN === '1',
+  mainPhone: digits(env.MAIN_PHONE), // اختياري: فاضي = ربط بـ QR
   ownerNumbers: list(env.OWNER_NUMBER).map(digits).filter(Boolean),
   ownerLids: list(env.OWNER_LIDS), // اختياري، البوت بيتعلمها لوحده
 

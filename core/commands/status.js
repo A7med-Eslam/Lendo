@@ -1,6 +1,9 @@
 'use strict';
 const sessions = require('../sessions');
 const state = require('../state');
+const db = require('../db');
+const settings = require('../../config/settings');
+const groups = require('../../study/groups');
 const pkg = require('../../package.json');
 const { time12, duration } = require('../time');
 
@@ -20,12 +23,16 @@ module.exports = {
   ownerOnly: true,
   async run(ctx) {
     const s = sessions.get('bot');
+    const main = sessions.get('main');
+    const pending = Number(db.get('SELECT COUNT(*) AS n FROM messages WHERE summarized = 0 AND deleted = 0').n);
     const upd = state.get('update');
     const lines = [
       '📊 *حالة ليندو*',
       `• الإصدار: v${pkg.version}`,
       `• شغال من: ${duration(process.uptime() * 1000)}`,
       `• حساب البوت: ${s ? LABELS[s.status] || s.status : 'غير مشغل'}`,
+      `• حسابك الشخصي (قراءة فقط): ${main ? LABELS[main.status] || main.status : settings.enableMain ? 'غير مشغل' : 'غير مفعّل (ENABLE_MAIN=1)'}`,
+      `• جروبات متراقبة: ${groups.watchedList().length} | رسايل لسه متلخصتش: ${pending}`,
       `• جروب اللوج: ${state.get('logGroup') ? 'متحدد ✅' : 'غير محدد ❌ (استخدم !setlog)'}`,
       `• آخر تحديث: ${upd ? `v${upd.to} (${upd.status === 'verifying' ? 'قيد التحقق ⏳' : 'تم التحقق ✅'})` : 'مفيش'}`,
       `• الذاكرة: ${Math.round(process.memoryUsage().rss / 1048576)} MB`,

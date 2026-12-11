@@ -6,6 +6,8 @@ const state = require('./state');
 const sessions = require('./sessions');
 const router = require('./router');
 const db = require('./db');
+const groups = require('../study/groups');
+const listener = require('../study/listener');
 const output = require('./output');
 const registry = require('./registry');
 const announcer = require('./announcer');
@@ -51,6 +53,13 @@ async function shutdown() {
 process.on('SIGTERM', shutdown);
 process.on('SIGINT', shutdown);
 
+function purgeOld() {
+  try {
+    const n = db.purgeSummarized(14, 30);
+    if (n) log.info(`اتمسح ${n} رسالة قديمة`);
+  } catch (e) { log.error('purgeOld', e); }
+}
+
 async function main() {
   log.info(`ليندو v${pkg.version} بيبدأ... (${date12()})`);
   if (!settings.ownerNumbers.length && !settings.ownerLids.length && !state.get('ownerLids', []).length) {
@@ -58,8 +67,21 @@ async function main() {
   }
   if (!state.get('trackedFiles')) state.set('trackedFiles', updater.listCodeFiles());
   db.init();
+  groups.reloadWatched();
   registry.load();
+  purgeOld();
+  setInterval(purgeOld, 6 * 3600 * 1000).unref();
   await sessions.startSession({ name: 'bot', phone: settings.botPhone, onMessage: router.onMessages, onOpen: onBotOpen });
+  if (settings.enableMain) {
+    // حسابك الشخصي: قراءة فقط. مفيش أي دالة إرسال متاحة عليه (sessions.makeReadOnly)
+    await sessions.startSession({
+      name: 'main', phone: settings.mainPhone, readOnly: true,
+      onMessage: listener.onMessage, events: listener.events,
+      onOpen: () => log.info(`جروبات متراقبة: ${groups.watchedList().length}`),
+    });
+  } else {
+    log.info('حسابك الشخصي مش مفعّل (ENABLE_MAIN=1 لتفعيل جزء المذاكرة)');
+  }
 }
 
 main().catch((e) => { log.error('فشل بدء التشغيل', e); process.exit(1); });

@@ -103,6 +103,11 @@ const MIGRATIONS = [
     PRIMARY KEY (day, scope, provider, model)
   );
   `,
+  `
+  ALTER TABLE messages ADD COLUMN edited INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE messages ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE messages ADD COLUMN from_me INTEGER NOT NULL DEFAULT 0;
+  `,
 ];
 
 const clean = (params) => params.map((p) => (p === undefined ? null : p));
@@ -129,9 +134,10 @@ function tx(fn) {
 }
 
 // حذف الرسايل الخام اللي اتلخصت وعدى عليها أيام (خصوصية + توفير مساحة)
-function purgeSummarized(days = 14) {
-  const cutoff = Math.floor(Date.now() / 1000) - days * 86400;
-  const r = db.prepare('DELETE FROM messages WHERE summarized = 1 AND ts < ?').run(cutoff);
+function purgeSummarized(days = 14, hardDays = 30) {
+  const now = Math.floor(Date.now() / 1000);
+  const cutoff = now - days * 86400;
+  const r = db.prepare('DELETE FROM messages WHERE (summarized = 1 AND ts < ?) OR ts < ?').run(cutoff, now - hardDays * 86400);
   db.prepare('DELETE FROM reactions WHERE ts < ?').run(cutoff);
   db.prepare('DELETE FROM alerts_sent WHERE ts < ?').run(cutoff);
   return Number(r.changes);
