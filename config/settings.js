@@ -18,11 +18,19 @@ function loadEnvFile() {
 }
 loadEnvFile();
 
+// يقبل: owner/repo أو رابط GitHub كامل (مع أو من غير .git)
+function normalizeRepo(v) {
+  let r = String(v || '').trim();
+  r = r.replace(/^https?:\/\//i, '').replace(/^(www\.)?github\.com\//i, '').replace(/\.git$/i, '').replace(/^\/+|\/+$/g, '');
+  return r.split('/').slice(0, 2).join('/');
+}
+
 const digits = (s) => String(s || '').replace(/\D/g, '');
 const list = (s) => String(s || '').split(',').map((x) => x.trim()).filter(Boolean);
 const env = process.env;
 
 module.exports = {
+  normalizeRepo,
   ROOT,
   DATA_DIR: path.join(ROOT, 'data'),
   TZ: 'Africa/Cairo',
@@ -33,7 +41,7 @@ module.exports = {
   ownerLids: list(env.OWNER_LIDS), // اختياري، البوت بيتعلمها لوحده
 
   github: {
-    repo: env.GITHUB_REPO || '',
+    repo: normalizeRepo(env.GITHUB_REPO),
     branch: env.GITHUB_BRANCH || 'main',
     token: env.GITHUB_TOKEN || '',
   },

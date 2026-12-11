@@ -1,0 +1,146 @@
+'use strict';
+// قاعدة البيانات: SQLite المدمج في Node (node:sqlite) - من غير مكتبات native
+const fs = require('fs');
+const path = require('path');
+const { DATA_DIR } = require('../config/settings');
+const log = require('./logger');
+
+// نخفي تحذير "experimental" بتاع SQLite بس (باقي التحذيرات زي ما هي)
+const origEmit = process.emitWarning;
+process.emitWarning = function (w, ...a) {
+  if (/SQLite/i.test(String((w && w.message) || w))) return;
+  return origEmit.call(this, w, ...a);
+};
+let DatabaseSync;
+try { ({ DatabaseSync } = require('node:sqlite')); } finally { process.emitWarning = origEmit; }
+
+const file = process.env.LENDO_DB || path.join(DATA_DIR, 'lendo.db');
+fs.mkdirSync(path.dirname(file), { recursive: true });
+const db = new DatabaseSync(file);
+db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000;');
+
+// كل عنصر = ترقية للمخطط. متتعدلش القديمة، بنضيف جديدة بس.
+const MIGRATIONS = [
+  `
+  CREATE TABLE messages (
+    id INTEGER PRIMARY KEY,
+    wa_id TEXT NOT NULL,
+    group_jid TEXT NOT NULL,
+    sender_jid TEXT,
+    sender_name TEXT,
+    ts INTEGER NOT NULL,
+    type TEXT NOT NULL DEFAULT 'text',
+    text TEXT,
+    media_meta TEXT,
+    is_admin INTEGER NOT NULL DEFAULT 0,
+    mentions_all INTEGER NOT NULL DEFAULT 0,
+    summarized INTEGER NOT NULL DEFAULT 0,
+    UNIQUE (group_jid, wa_id)
+  );
+  CREATE INDEX idx_messages_pending ON messages (summarized, group_jid, ts);
+
+  CREATE TABLE reactions (
+    group_jid TEXT NOT NULL,
+    wa_id TEXT NOT NULL,
+    reactor TEXT NOT NULL,
+    emoji TEXT,
+    ts INTEGER NOT NULL,
+    PRIMARY KEY (group_jid, wa_id, reactor)
+  );
+
+  CREATE TABLE alerts_sent (
+    group_jid TEXT NOT NULL,
+    wa_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    ts INTEGER NOT NULL,
+    PRIMARY KEY (group_jid, wa_id, kind)
+  );
+
+  CREATE TABLE summaries (
+    id INTEGER PRIMARY KEY,
+    kind TEXT NOT NULL,
+    ts INTEGER NOT NULL,
+    from_ts INTEGER,
+    to_ts INTEGER,
+    msg_count INTEGER NOT NULL DEFAULT 0,
+    text TEXT
+  );
+
+  CREATE TABLE watched_groups (
+    jid TEXT PRIMARY KEY,
+    name TEXT,
+    added_ts INTEGER NOT NULL
+  );
+
+  CREATE TABLE reminders (
+    id INTEGER PRIMARY KEY,
+    text TEXT NOT NULL,
+    due_ts INTEGER NOT NULL,
+    created_ts INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending'
+  );
+  CREATE INDEX idx_reminders_due ON reminders (status, due_ts);
+
+  CREATE TABLE calendar_events (
+    id INTEGER PRIMARY KEY,
+    gcal_id TEXT,
+    source_group TEXT,
+    source_msg TEXT,
+    title TEXT NOT NULL,
+    start_ts INTEGER NOT NULL,
+    end_ts INTEGER,
+    updated_ts INTEGER NOT NULL
+  );
+
+  CREATE TABLE api_usage (
+    day TEXT NOT NULL,
+    scope TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    model TEXT NOT NULL,
+    requests INTEGER NOT NULL DEFAULT 0,
+    tokens INTEGER NOT NULL DEFAULT 0,
+    errors INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (day, scope, provider, model)
+  );
+  `,
+];
+
+const clean = (params) => params.map((p) => (p === undefined ? null : p));
+
+function version() { return db.prepare('PRAGMA user_version').get().user_version; }
+
+function init() {
+  const from = version();
+  for (let v = from; v < MIGRATIONS.length; v++) {
+    db.exec('BEGIN');
+    try {
+      db.exec(MIGRATIONS[v]);
+      db.exec(`PRAGMA user_version = ${v + 1}`);
+      db.exec('COMMIT');
+    } catch (e) { db.exec('ROLLBACK'); throw e; }
+  }
+  log.info(`قاعدة البيانات جاهزة (مخطط v${version()})`);
+  return version();
+}
+
+function tx(fn) {
+  db.exec('BEGIN');
+  try { const r = fn(); db.exec('COMMIT'); return r; } catch (e) { db.exec('ROLLBACK'); throw e; }
+}
+
+// حذف الرسايل الخام اللي اتلخصت وعدى عليها أيام (خصوصية + توفير مساحة)
+function purgeSummarized(days = 14) {
+  const cutoff = Math.floor(Date.now() / 1000) - days * 86400;
+  const r = db.prepare('DELETE FROM messages WHERE summarized = 1 AND ts < ?').run(cutoff);
+  db.prepare('DELETE FROM reactions WHERE ts < ?').run(cutoff);
+  db.prepare('DELETE FROM alerts_sent WHERE ts < ?').run(cutoff);
+  return Number(r.changes);
+}
+
+module.exports = {
+  init, version, tx, purgeSummarized, file,
+  run: (sql, ...p) => db.prepare(sql).run(...clean(p)),
+  get: (sql, ...p) => db.prepare(sql).get(...clean(p)),
+  all: (sql, ...p) => db.prepare(sql).all(...clean(p)),
+  close: () => db.close(),
+};

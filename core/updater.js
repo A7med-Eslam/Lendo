@@ -1,5 +1,6 @@
 'use strict';
-// التحديث من GitHub: سحب -> فحص syntax -> نسخة احتياطية -> تطبيق -> restart
+// التحديث من GitHub: تحميل -> فحص syntax -> نسخة احتياطية -> تطبيق -> restart
+// التحميل: ملف tar.gz واحد (طلب واحد)، ولو فشل بنرجع لطريقة ملف-ملف.
 // الـ supervisor (index.js) بيرجّع النسخة القديمة تلقائيًا لو النسخة الجديدة وقعت أكتر من مرة.
 const fs = require('fs');
 const path = require('path');
@@ -14,6 +15,7 @@ const { ROOT, DATA_DIR } = settings;
 const PROTECTED = new Set(['data', 'node_modules', '.git', '.github', '.env']);
 const MAX_FILES = 300;
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
+const MAX_ARCHIVE_BYTES = 50 * 1024 * 1024;
 let running = false;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -50,54 +52,133 @@ function pruneBackups(keep = 2) {
 }
 
 // ---------- GitHub ----------
+// ردود 4xx (غير 429) مبتتعادش، لأنها مش هتتصلح بإعادة المحاولة
 async function http(url, { token, json = false, scheme = 'Bearer' } = {}) {
   let lastErr;
   for (let attempt = 1; attempt <= 3; attempt++) {
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 30000);
+    const timer = setTimeout(() => ctrl.abort(), 60000);
     try {
       const headers = { 'User-Agent': 'lendo-updater', Accept: json ? 'application/vnd.github+json' : '*/*' };
       if (token) headers.Authorization = `${scheme} ${token}`;
       const res = await fetch(url, { headers, signal: ctrl.signal });
-      if (!res.ok) throw new Error(`HTTP ${res.status} (${url.split('?')[0]})`);
+      if (!res.ok) {
+        let detail = '';
+        try {
+          const t = await res.text();
+          try { detail = JSON.parse(t).message || ''; } catch { detail = t.slice(0, 120); }
+        } catch { /* ignore */ }
+        const u = new URL(url);
+        const err = new Error(`HTTP ${res.status}${detail ? ` - ${String(detail).slice(0, 140)}` : ''} (${u.hostname}${u.pathname.split('/').slice(0, 4).join('/')})`);
+        err.status = res.status;
+        throw err;
+      }
       return json ? await res.json() : Buffer.from(await res.arrayBuffer());
     } catch (e) {
       lastErr = e;
+      if (e.status && e.status >= 400 && e.status < 500 && e.status !== 429) break;
       await sleep(attempt * 1500);
     } finally { clearTimeout(timer); }
   }
   throw lastErr;
 }
 
-async function fetchTree() {
+// الطريقة 1: ملف tar.gz واحد
+async function downloadViaTarball(dest) {
   const { repo, branch, token } = settings.github;
   if (!repo) throw new Error('GITHUB_REPO مش متظبط');
-  const j = await http(`https://api.github.com/repos/${repo}/git/trees/${encodeURIComponent(branch)}?recursive=1`, { token, json: true });
-  if (j.truncated) throw new Error('الريبو كبير زيادة عن المسموح');
-  return j.tree.filter((t) => t.type === 'blob');
+  execFileSync('tar', ['--version'], { stdio: 'pipe' }); // لو tar مش موجودة نروح للطريقة التانية
+  const b = encodeURIComponent(branch);
+  const url = token
+    ? `https://api.github.com/repos/${repo}/tarball/${b}`
+    : `https://codeload.github.com/${repo}/tar.gz/refs/heads/${b}`;
+  const buf = await http(url, { token });
+  if (buf.length > MAX_ARCHIVE_BYTES) throw new Error('الأرشيف كبير زيادة عن المسموح');
+
+  const archive = `${dest}.tar.gz`;
+  const extract = `${dest}-x`;
+  rmrf(extract);
+  fs.mkdirSync(extract, { recursive: true });
+  fs.writeFileSync(archive, buf);
+  try {
+    execFileSync('tar', ['-xzf', archive, '-C', extract, '--strip-components=1'], { stdio: 'pipe', timeout: 60000 });
+    const files = [];
+    const walk = (dir, base = '') => {
+      for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+        const rel = base ? `${base}/${e.name}` : e.name;
+        const full = path.join(dir, e.name);
+        if (e.isSymbolicLink()) continue; // مفيش symlinks
+        if (e.isDirectory()) walk(full, rel);
+        else if (e.isFile() && isSafePath(rel) && fs.statSync(full).size <= MAX_FILE_BYTES) files.push(rel);
+      }
+    };
+    walk(extract);
+    if (!files.length) throw new Error('الأرشيف فاضي');
+    if (files.length > MAX_FILES) throw new Error(`عدد الملفات (${files.length}) أكبر من المسموح`);
+    copyFiles(files, extract, dest);
+    return files;
+  } finally {
+    rmrf(extract);
+    rmrf(archive);
+  }
 }
 
-async function fetchFile(rel) {
+// الطريقة 2 (احتياطي): قايمة الملفات من API + تحميل كل ملف
+async function fetchFileRaw(rel) {
   const { repo, branch, token } = settings.github;
   const encoded = rel.split('/').map(encodeURIComponent).join('/');
   try {
     return await http(`https://raw.githubusercontent.com/${repo}/${encodeURIComponent(branch)}/${encoded}`, { token, scheme: 'token' });
   } catch (e) {
     log.warn(`raw فشل لـ ${rel} (${e.message})، بجرب GitHub API`);
-    const url = `https://api.github.com/repos/${repo}/contents/${encoded}?ref=${encodeURIComponent(branch)}`;
-    const ctrlHeaders = { 'User-Agent': 'lendo-updater', Accept: 'application/vnd.github.raw+json' };
-    if (token) ctrlHeaders.Authorization = `Bearer ${token}`;
-    const res = await fetch(url, { headers: ctrlHeaders });
+    const res = await fetch(`https://api.github.com/repos/${repo}/contents/${encoded}?ref=${encodeURIComponent(branch)}`, {
+      headers: { 'User-Agent': 'lendo-updater', Accept: 'application/vnd.github.raw+json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    });
     if (!res.ok) throw new Error(`HTTP ${res.status} (${rel})`);
     return Buffer.from(await res.arrayBuffer());
   }
 }
 
+async function downloadViaTree(dest) {
+  const { repo, branch, token } = settings.github;
+  const j = await http(`https://api.github.com/repos/${repo}/git/trees/${encodeURIComponent(branch)}?recursive=1`, { token, json: true });
+  if (j.truncated) throw new Error('الريبو كبير زيادة عن المسموح');
+  const tree = j.tree.filter((t) => t.type === 'blob' && isSafePath(t.path));
+  if (tree.length > MAX_FILES) throw new Error(`عدد الملفات (${tree.length}) أكبر من المسموح`);
+  if (tree.some((t) => t.size > MAX_FILE_BYTES)) throw new Error('في ملف أكبر من 5MB في الريبو');
+  const files = [];
+  for (const t of tree) {
+    const buf = await fetchFileRaw(t.path);
+    const dst = path.join(dest, t.path);
+    fs.mkdirSync(path.dirname(dst), { recursive: true });
+    fs.writeFileSync(dst, buf);
+    files.push(t.path);
+  }
+  return files;
+}
+
+async function downloadRepo(dest) {
+  try {
+    return { files: await downloadViaTarball(dest), method: 'tarball' };
+  } catch (e) {
+    log.warn(`تحميل الأرشيف فشل (${e.message})، بجرب ملف-ملف`);
+    rmrf(dest);
+    fs.mkdirSync(dest, { recursive: true });
+    return { files: await downloadViaTree(dest), method: 'tree' };
+  }
+}
+
+function hintFor(message) {
+  if (/HTTP 403/.test(message) && !settings.github.token) return '\n💡 غالبًا حد طلبات GitHub على الاستضافة. ضيف GITHUB_TOKEN (قراءة فقط) في .env.';
+  if (/HTTP 404/.test(message)) return '\n💡 اتأكد من GITHUB_REPO و GITHUB_BRANCH (ولو الريبو Private لازم GITHUB_TOKEN).';
+  if (/HTTP 401/.test(message)) return '\n💡 التوكن مرفوض: اتأكد إنه صحيح ولسه مخلصش.';
+  return '';
+}
+
 // ---------- استرجاع ----------
 function restore(upd) {
   for (const f of upd.addedFiles || []) rmrf(path.join(ROOT, f));
-  const files = listCodeFiles(upd.backupDir, '');
-  copyFiles(files, upd.backupDir, ROOT);
+  copyFiles(listCodeFiles(upd.backupDir, ''), upd.backupDir, ROOT);
 }
 
 function npmInstall() {
@@ -118,28 +199,18 @@ async function run(ctx, { force = false } = {}) {
     const cur = pkg.version;
     await ctx.reply(`⏳ جاري سحب آخر تحديث من GitHub (الإصدار الحالي v${cur})...`);
 
-    const tree = (await fetchTree()).filter((t) => isSafePath(t.path));
-    if (tree.length > MAX_FILES) throw new Error(`عدد الملفات (${tree.length}) أكبر من المسموح`);
-    if (tree.some((t) => t.size > MAX_FILE_BYTES)) throw new Error('في ملف أكبر من 5MB في الريبو');
-    const remote = tree.map((t) => t.path);
-    for (const req of ['package.json', 'index.js', 'core/main.js']) {
-      if (!remote.includes(req)) throw new Error(`الملف ${req} مش موجود في الريبو`);
-    }
-
-    const remotePkgBuf = await fetchFile('package.json');
-    const remotePkg = JSON.parse(remotePkgBuf.toString('utf8'));
-    if (!force && remotePkg.version === cur) {
-      return await ctx.reply(`✅ أنت على آخر إصدار (v${cur}).\nلو عدّلت من غير ما تغيّر رقم الإصدار استخدم !update force`);
-    }
-
     // 1) تنزيل في فولدر مؤقت
     rmrf(tmp);
     fs.mkdirSync(tmp, { recursive: true });
-    for (const rel of remote) {
-      const buf = rel === 'package.json' ? remotePkgBuf : await fetchFile(rel);
-      const dst = path.join(tmp, rel);
-      fs.mkdirSync(path.dirname(dst), { recursive: true });
-      fs.writeFileSync(dst, buf);
+    const { files: remote, method } = await downloadRepo(tmp);
+    log.info(`تم تحميل ${remote.length} ملف (${method})`);
+    for (const req of ['package.json', 'index.js', 'core/main.js']) {
+      if (!remote.includes(req)) throw new Error(`الملف ${req} مش موجود في الريبو`);
+    }
+    const remotePkg = JSON.parse(fs.readFileSync(path.join(tmp, 'package.json'), 'utf8'));
+    if (!force && remotePkg.version === cur) {
+      rmrf(tmp);
+      return await ctx.reply(`✅ أنت على آخر إصدار (v${cur}).\nلو عدّلت من غير ما تغيّر رقم الإصدار استخدم !update force`);
     }
 
     // 2) فحص syntax لكل ملفات الـ JS قبل ما نلمس النسخة الشغالة
@@ -191,7 +262,7 @@ async function run(ctx, { force = false } = {}) {
       try { restore(upd); state.set('pendingAnnounce', null); } catch (re) { log.error('فشل الاسترجاع', re); }
     }
     state.set('update', prevUpdate); // منفقدش حماية الرجوع لتحديث سابق لسه قيد التحقق
-    await ctx.reply(`❌ فشل التحديث:\n${e.message}\n\nالبوت كمل على النسخة الحالية v${pkg.version}.`).catch(() => {});
+    await ctx.reply(`❌ فشل التحديث:\n${e.message}${hintFor(e.message)}\n\nالبوت كمل على النسخة الحالية v${pkg.version}.`).catch(() => {});
   } finally {
     running = false;
   }

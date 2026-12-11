@@ -5,6 +5,7 @@ const log = require('./logger');
 const state = require('./state');
 const sessions = require('./sessions');
 const router = require('./router');
+const db = require('./db');
 const output = require('./output');
 const registry = require('./registry');
 const announcer = require('./announcer');
@@ -56,6 +57,7 @@ async function main() {
     log.warn('مفيش OWNER_NUMBER ولا OWNER_LIDS: ابعت !whoami في الخاص وحط الـ LID في OWNER_LIDS');
   }
   if (!state.get('trackedFiles')) state.set('trackedFiles', updater.listCodeFiles());
+  db.init();
   registry.load();
   await sessions.startSession({ name: 'bot', phone: settings.botPhone, onMessage: router.onMessages, onOpen: onBotOpen });
 }
