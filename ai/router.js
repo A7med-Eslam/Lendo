@@ -36,6 +36,7 @@ function createRouter(scope) {
   const rr = {}; // round-robin للمفاتيح
   const turns = {}; // طابور لكل مزود (احترام الـ rate limit)
   const lastCall = {};
+  const recent = {}; // "provider|model" -> [{t, tokens}] آخر دقيقة (لحد التوكنز في الدقيقة)
 
   function waitTurn(provider) {
     const min = cfg.providers[provider].minIntervalMs || 0;
@@ -63,6 +64,18 @@ function createRouter(scope) {
     return lim.tpd && usage.usedToday(c.provider, c.model).tokens > lim.tpd * cfg.groqSoftShare;
   };
 
+  const WINDOW_MS = 60 * 1000;
+  function windowInfo(id, lim, need) {
+    const now = Date.now();
+    const arr = (recent[id] = (recent[id] || []).filter((e) => now - e.t < WINDOW_MS));
+    const used = arr.reduce((a, e) => a + e.tokens, 0);
+    if (!lim.tpm || used + need <= lim.tpm) return { ok: true };
+    // نستنى لحد ما أقدم الطلبات تخرج من نافذة الدقيقة وتفضى مساحة كفاية
+    let free = lim.tpm - used; let wait = 0;
+    for (const e of arr) { free += e.tokens; wait = e.t + WINDOW_MS - now; if (free >= need) break; }
+    return { ok: false, waitMs: Math.max(500, wait) };
+  }
+
   async function chat({ task = 'default', messages, json = false, maxTokens = 800, effort = 'low', redactInput = true }) {
     const t0 = Date.now();
     let redactions = 0;
@@ -74,52 +87,70 @@ function createRouter(scope) {
     });
     const need = msgs.reduce((a, m) => a + estimateTokens(m.content), 0) + maxTokens;
 
-    const chain = (cfg.tasks[task] || cfg.tasks.default).map(([provider, model]) => ({ provider, model }));
-    const ordered = [...chain.filter((c) => !softOver(c)), ...chain.filter((c) => softOver(c))];
-    const attempts = [];
+    let attempts = [];
+    let waitMs = 0; // لو كل المرشحين مأجلين، بنستنى أقرب واحد
+    const round = async () => {
+      const chain = (cfg.tasks[task] || cfg.tasks.default).map(([provider, model]) => ({ provider, model }));
+      const ordered = [...chain.filter((c) => !softOver(c)), ...chain.filter((c) => softOver(c))];
+      attempts = [];
+      waitMs = 0;
 
-    for (const c of ordered) {
-      const id = `${c.provider}|${c.model}`;
-      const list = keys[c.provider] || [];
-      if (!list.length) { attempts.push({ ...c, skipped: 'no_key' }); continue; }
-      const cd = cool.get(id);
-      if (cd > Date.now()) { attempts.push({ ...c, skipped: 'cooldown', secs: Math.ceil((cd - Date.now()) / 1000) }); continue; }
-      const lim = limitsOf(c);
-      if (lim.tpm && need > lim.tpm) { attempts.push({ ...c, skipped: 'too_big', need }); continue; }
-      const used = usage.usedToday(c.provider, c.model);
-      if (lim.rpd && used.requests >= lim.rpd) { attempts.push({ ...c, skipped: 'daily_requests' }); continue; }
-      if (lim.tpd && used.tokens + need > lim.tpd) { attempts.push({ ...c, skipped: 'daily_tokens' }); continue; }
+      for (const c of ordered) {
+        const id = `${c.provider}|${c.model}`;
+        const list = keys[c.provider] || [];
+        if (!list.length) { attempts.push({ ...c, skipped: 'no_key' }); continue; }
+        const cd = cool.get(id);
+        if (cd > Date.now()) { attempts.push({ ...c, skipped: 'cooldown', secs: Math.ceil((cd - Date.now()) / 1000) }); const w = cd - Date.now(); waitMs = waitMs ? Math.min(waitMs, w) : w; continue; }
+        const lim = limitsOf(c);
+        if (lim.tpm && need > lim.tpm) { attempts.push({ ...c, skipped: 'too_big', need }); continue; }
+        const win = windowInfo(id, lim, need);
+        if (!win.ok) { attempts.push({ ...c, skipped: 'tpm_window', secs: Math.ceil(win.waitMs / 1000) }); waitMs = waitMs ? Math.min(waitMs, win.waitMs) : win.waitMs; continue; }
+        const used = usage.usedToday(c.provider, c.model);
+        if (lim.rpd && used.requests >= lim.rpd) { attempts.push({ ...c, skipped: 'daily_requests' }); continue; }
+        if (lim.tpd && used.tokens + need > lim.tpd) { attempts.push({ ...c, skipped: 'daily_tokens' }); continue; }
 
-      const order = keyOrder(c.provider, list);
-      if (!order.length) { attempts.push({ ...c, skipped: 'bad_keys' }); continue; }
+        const order = keyOrder(c.provider, list);
+        if (!order.length) { attempts.push({ ...c, skipped: 'bad_keys' }); continue; }
 
-      let lastErr = null;
-      for (const key of order) {
-        await waitTurn(c.provider);
-        try {
-          const r = await providers.call({ provider: c.provider, model: c.model, key, messages: msgs, json, maxTokens, effort });
-          const tokens = r.usage.total || need;
-          usage.add(scope, c.provider, c.model, { requests: 1, tokens });
-          const out = { text: r.text, provider: c.provider, model: c.model, tokens, ms: Date.now() - t0, redactions, attempts: [...attempts, { ...c, ok: true }] };
-          if (json) {
-            out.data = extractJson(r.text);
-            if (out.data === undefined) throw new providers.ProviderError('الرد مش JSON صالح', { kind: 'bad_json' });
+        let lastErr = null;
+        for (const key of order) {
+          await waitTurn(c.provider);
+          try {
+            const r = await providers.call({ provider: c.provider, model: c.model, key, messages: msgs, json, maxTokens, effort });
+            const tokens = r.usage.total || need;
+            usage.add(scope, c.provider, c.model, { requests: 1, tokens });
+            (recent[id] = recent[id] || []).push({ t: Date.now(), tokens });
+            const out = { text: r.text, provider: c.provider, model: c.model, tokens, ms: Date.now() - t0, redactions, attempts: [...attempts, { ...c, ok: true }] };
+            if (json) {
+              out.data = extractJson(r.text);
+              if (out.data === undefined) throw new providers.ProviderError('الرد مش JSON صالح', { kind: 'bad_json' });
+            }
+            return out;
+          } catch (e) {
+            lastErr = e;
+            usage.add(scope, c.provider, c.model, { requests: 1, errors: 1 });
+            if (e.status === 401 || e.status === 403) {
+              bad.set(key, Date.now() + cfg.badKeyCooldownMs);
+              log.error(`[ai:${scope}] مفتاح ${c.provider} مرفوض (${e.status}) - اتأكد منه`);
+              continue; // نجرب مفتاح تاني لنفس المزود
+            }
+            if (e.status === 429) cool.set(id, Date.now() + (e.retryAfterMs || cfg.defaultCooldownMs));
+            else if (e.status >= 500 || e.kind === 'timeout' || e.kind === 'network') cool.set(id, Date.now() + 30000);
+            break;
           }
-          return out;
-        } catch (e) {
-          lastErr = e;
-          usage.add(scope, c.provider, c.model, { requests: 1, errors: 1 });
-          if (e.status === 401 || e.status === 403) {
-            bad.set(key, Date.now() + cfg.badKeyCooldownMs);
-            log.error(`[ai:${scope}] مفتاح ${c.provider} مرفوض (${e.status}) - اتأكد منه`);
-            continue; // نجرب مفتاح تاني لنفس المزود
-          }
-          if (e.status === 429) cool.set(id, Date.now() + (e.retryAfterMs || cfg.defaultCooldownMs));
-          else if (e.status >= 500 || e.kind === 'timeout' || e.kind === 'network') cool.set(id, Date.now() + 30000);
-          break;
         }
+        attempts.push({ ...c, failed: String(lastErr?.message || 'فشل').slice(0, 140), status: lastErr?.status || 0 });
       }
-      attempts.push({ ...c, failed: String(lastErr?.message || 'فشل').slice(0, 140), status: lastErr?.status || 0 });
+      return null;
+    };
+    let result = await round();
+    if (result) return result;
+    // لو السبب الوحيد إن الكل لسه في كولداون أو نافذة التوكنز: نستنى أقرب واحد ونجرب مرة كمان
+    const onlyWaiting = attempts.length && attempts.every((a) => a.skipped === 'cooldown' || a.skipped === 'tpm_window' || a.skipped === 'no_key');
+    if (onlyWaiting && waitMs > 0 && waitMs <= 65000) {
+      await sleep(waitMs + 200);
+      result = await round();
+      if (result) return result;
     }
     throw new AllProvidersFailed(attempts);
   }

@@ -4,6 +4,7 @@ const state = require('../state');
 const db = require('../db');
 const settings = require('../../config/settings');
 const groups = require('../../study/groups');
+const scheduler = require('../../study/scheduler');
 const pkg = require('../../package.json');
 const { time12, duration } = require('../time');
 
@@ -33,6 +34,7 @@ module.exports = {
       `• حساب البوت: ${s ? LABELS[s.status] || s.status : 'غير مشغل'}`,
       `• حسابك الشخصي (قراءة فقط): ${main ? LABELS[main.status] || main.status : settings.enableMain ? 'غير مشغل' : 'غير مفعّل (ENABLE_MAIN=1)'}`,
       `• جروبات متراقبة: ${groups.watchedList().length} | رسايل لسه متلخصتش: ${pending}`,
+      ...(settings.enableMain ? (() => { const d = scheduler.describe(); return [`• الملخص الجاي: ${d.next}${d.skipped ? ' (هيتخطى)' : ''}${d.quiet ? ' | فترة هدوء' : ''}${d.retry ? ' | في إعادة محاولة' : ''}`]; })() : []),
       `• جروب اللوج: ${state.get('logGroup') ? 'متحدد ✅' : 'غير محدد ❌ (استخدم !setlog)'}`,
       `• آخر تحديث: ${upd ? `v${upd.to} (${upd.status === 'verifying' ? 'قيد التحقق ⏳' : 'تم التحقق ✅'})` : 'مفيش'}`,
       `• الذاكرة: ${Math.round(process.memoryUsage().rss / 1048576)} MB`,

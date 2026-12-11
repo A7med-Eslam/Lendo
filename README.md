@@ -23,6 +23,12 @@ ai/
   providers.js        # استدعاء الـ APIs
   redact.js           # إخفاء الأرقام والإيميلات قبل الإرسال
   chunk.js / usage.js # تقسيم النصوص وعدّاد الاستهلاك
+config/study.js       # مواعيد الملخصات، حد الـ 100 رسالة، فترة الهدوء
+study/
+  listener.js, parser.js, groups.js    # قراءة وحفظ رسايل الجروبات المتراقبة
+  summarizer.js, prompts.js, format.js # التلخيص
+  scheduler.js                         # مواعيد الملخصات + ملخص العدد + التعويض
+  commands/                            # !watch و !summary
 config/ai.js          # المزودين والموديلات والحدود
 config/keys.study.js, keys.chat.js   # مفاتيح منفصلة لكل جزء
 CHANGELOG.json        # ملاحظات كل إصدار (بتتبعت على Testing بعد التحديث)

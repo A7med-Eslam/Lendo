@@ -8,6 +8,7 @@ const router = require('./router');
 const db = require('./db');
 const groups = require('../study/groups');
 const listener = require('../study/listener');
+const scheduler = require('../study/scheduler');
 const output = require('./output');
 const registry = require('./registry');
 const announcer = require('./announcer');
@@ -79,6 +80,7 @@ async function main() {
       onMessage: listener.onMessage, events: listener.events,
       onOpen: () => log.info(`جروبات متراقبة: ${groups.watchedList().length}`),
     });
+    scheduler.start();
   } else {
     log.info('حسابك الشخصي مش مفعّل (ENABLE_MAIN=1 لتفعيل جزء المذاكرة)');
   }
