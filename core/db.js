@@ -108,6 +108,10 @@ const MIGRATIONS = [
   ALTER TABLE messages ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE messages ADD COLUMN from_me INTEGER NOT NULL DEFAULT 0;
   `,
+  `
+  ALTER TABLE messages ADD COLUMN transcript TEXT;
+  ALTER TABLE messages ADD COLUMN mentions_me INTEGER NOT NULL DEFAULT 0;
+  `,
 ];
 
 const clean = (params) => params.map((p) => (p === undefined ? null : p));

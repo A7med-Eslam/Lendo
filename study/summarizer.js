@@ -9,6 +9,7 @@ const { chunkLines, estimateTokens } = require('../ai/chunk');
 const cfg = require('../config/study');
 const P = require('./prompts');
 const { formatLine, attachments, time12 } = require('./format');
+const voice = require('./voice');
 
 const MAX_MSG = 3500;
 let running = false;
@@ -70,6 +71,7 @@ async function run({ kind = 'scheduled', mark = true, label = '', late = false }
   if (running) return { status: 'busy' };
   running = true;
   try {
+    await voice.waitIdle(); // الفويسات اللي لسه بتتفرّغ نصها يدخل الملخص
     const snap = Number(db.get('SELECT COALESCE(MAX(id), 0) AS m FROM messages').m);
     const rows = db.all(
       `SELECT m.*, w.name AS group_name FROM messages m JOIN watched_groups w ON w.jid = m.group_jid

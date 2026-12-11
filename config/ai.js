@@ -31,6 +31,17 @@ module.exports = {
     summary: [['groq', 'openai/gpt-oss-120b'], ['mistral', 'mistral-large-latest']],
   },
 
+  // تفريغ الصوت (Groq Whisper): الحد اليومي 28800 ثانية صوت، 20 طلب في الدقيقة
+  transcription: {
+    url: 'https://api.groq.com/openai/v1/audio/transcriptions',
+    model: 'whisper-large-v3',
+    language: 'ar',
+    dailySeconds: 28800,
+    minIntervalMs: 3200,
+    timeoutMs: 90000,
+    prompt: 'ده كلام بالعامية المصرية من دكتور أو طالب في الجامعة، وفيه مصطلحات إنجليزية زي quiz و assignment و lecture و section و midterm و final.',
+  },
+
   // لما Groq يستهلك أكتر من النسبة دي من حد اليوم، الأولوية تروح للمزود التاني
   groqSoftShare: 0.7,
   requestTimeoutMs: 60000,

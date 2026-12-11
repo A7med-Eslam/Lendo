@@ -27,6 +27,7 @@ config/study.js       # مواعيد الملخصات، حد الـ 100 رسال
 study/
   listener.js, parser.js, groups.js    # قراءة وحفظ رسايل الجروبات المتراقبة
   summarizer.js, prompts.js, format.js # التلخيص
+  alerts.js, voice.js                  # التنبيهات الفورية وتفريغ الفويس
   scheduler.js                         # مواعيد الملخصات + ملخص العدد + التعويض
   commands/                            # !watch و !summary
 config/ai.js          # المزودين والموديلات والحدود

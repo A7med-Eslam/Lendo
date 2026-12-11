@@ -22,7 +22,7 @@ function formatLine(r) {
     case 'poll': body = `[استطلاع] ${text}`; break;
     case 'image': body = `[صورة]${text ? ` ${text}` : ''}`; break;
     case 'video': case 'gif': body = `[فيديو]${text ? ` ${text}` : ''}`; break;
-    case 'voice': body = `[فويس ${meta.seconds || '?'} ثانية]`; break;
+    case 'voice': body = `[فويس ${meta.seconds || '?'} ثانية]${r.transcript ? ` "${clip(r.transcript)}"` : ''}`; break;
     case 'audio': body = `[ملف صوتي ${meta.seconds || '?'} ثانية]`; break;
     case 'document': body = `[ملف: ${meta.name || 'بدون اسم'}${meta.pages ? ` - ${meta.pages} صفحة` : ''}]${text ? ` ${text}` : ''}`; break;
     default: return null; // sticker / other

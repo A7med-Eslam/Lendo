@@ -70,6 +70,7 @@ function parse(message) {
     text: c.text || '',
     meta: c.meta || null,
     mentioned: ci.mentionedJid?.length || 0,
+    mentionedJids: ci.mentionedJid || [],
     nonJidMentions: num(ci.nonJidMentions) || 0,
   };
 }
