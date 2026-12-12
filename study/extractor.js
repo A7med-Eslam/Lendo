@@ -37,7 +37,7 @@ ${WHEN_SCHEMA}`;
 
 function promptFor(row, text, existing) {
   const ex = existing.length
-    ? existing.map((e) => `[id=${e.id}] ${events.TYPE_AR[e.type] || 'ميعاد'}: ${e.title} — ${T.describe(e.start_ts, row.ts, !!e.all_day)}`).join('\n')
+    ? existing.map((e) => `[id=${e.id}] ${events.TYPE_AR[e.type] || 'ميعاد'}: ${e.title} — ${T.describe(e.start_ts, row.ts, !!e.all_day)}${e.origin === 'external' ? ' (ميعاد كتبه الطالب بنفسه في الكالندر)' : ''}`).join('\n')
     : '(مفيش)';
   const p = T.parts(row.ts);
   return [
@@ -46,7 +46,7 @@ function promptFor(row, text, existing) {
       `وقت الرسالة: ${T.WD_AR[p.wd]} ${p.d}/${p.m}/${p.y} الساعة ${time12(row.ts)}`,
       `الجروب: ${row.group_name}`,
       `المرسل (أدمن): ${row.sender_name || 'غير معروف'}`,
-      `المواعيد الموجودة للجروب ده:\n${ex}`,
+      `المواعيد الموجودة (للجروب ده + اللي الطالب كتبها بنفسه):\n${ex}`,
       `الرسالة:\n"""\n${clip(text, 1200)}\n"""`,
     ].join('\n\n') },
   ];
@@ -92,13 +92,13 @@ async function applyOne(row, ev, existing, text) {
   if (action === 'cancel') {
     if (!target) return;
     const old = events.row(target.id);
-    if (conf >= cfg.calendar.autoConfidence) {
+    if (conf >= cfg.calendar.autoConfidence && old.origin !== 'external') {
       const r = await events.cancel(target.id);
       if (r.ok) await tell(`🗑️ *اتلغى ميعاد*\n${events.line(old, now)}\n${snippet(row, text)}`);
       return;
     }
     const p = await events.create({ ...base, title: old.title, type: old.type, startTs: old.start_ts, allDay: !!old.all_day, confidence: conf, status: 'pending', pendingAction: { action: 'cancel', targetId: target.id } });
-    await tell(`❓ *ألغي الميعاد ده؟* (#${p.id})\n${events.line(old, now)}\n${snippet(row, text)}\nرد "تمام" للإلغاء أو "لأ".`);
+    await tell(`❓ *ألغي الميعاد ده؟* (#${p.id})${old.origin === 'external' ? '\n(ده ميعاد إنت ضفته بنفسك، فمش بلمسه من غير موافقتك)' : ''}\n${events.line(old, now)}\n${snippet(row, text)}\nرد "تمام" للإلغاء أو "لأ".`);
     return;
   }
 
@@ -108,21 +108,32 @@ async function applyOne(row, ev, existing, text) {
     const res = events.resolveChange(old, ev.when, row.ts);
     if (res.error) return;
     const changes = { startTs: res.ts, allDay: res.allDay };
-    if (conf >= cfg.calendar.autoConfidence && !res.ambiguous) {
+    if (conf >= cfg.calendar.autoConfidence && !res.ambiguous && old.origin !== 'external') {
       const r = await events.update(target.id, changes);
       if (r.ok) await tell(`✏️ *اتعدّل ميعاد* (#${target.id})\nقبل: ${events.line(r.before, now)}\nبعد: ${events.line(r.after, now)}\n${snippet(row, text)}\n${syncNote(r)}`);
       return;
     }
     const p = await events.create({ ...base, title: old.title, type: old.type, startTs: res.ts, allDay: res.allDay, confidence: conf, status: 'pending', pendingAction: { action: 'update', targetId: target.id, changes } });
-    await tell(`❓ *أعدّل الميعاد ده؟* (#${p.id})\nقبل: ${events.line(old, now)}\nبعد: ${T.describe(res.ts, now, res.allDay)}${res.ambiguous ? ' (مش متأكد من ص/م)' : ''}\n${snippet(row, text)}\nرد "تمام" أو "لأ".`);
+    await tell(`❓ *أعدّل الميعاد ده؟* (#${p.id})${old.origin === 'external' ? '\n(ده ميعاد إنت ضفته بنفسك، فمش بعدّله من غير موافقتك)' : ''}\nقبل: ${events.line(old, now)}\nبعد: ${T.describe(res.ts, now, res.allDay)}${res.ambiguous ? ' (مش متأكد من ص/م)' : ''}\n${snippet(row, text)}\nرد "تمام" أو "لأ".`);
     return;
   }
 
   // ---- إضافة (أو تعديل بدون ميعاد قديم معروف => بنسأل) ----
   const res = T.resolveWhen(ev.when, { ref: row.ts, mode: 'event' });
   if (res.error) { log.info(`تجاهل ميعاد من الرسالة ${row.wa_id}: ${res.error}`); return; }
-  const dup = db.get("SELECT id FROM calendar_events WHERE status IN ('active','pending') AND source_group = ? AND type = ? AND ABS(start_ts - ?) < 1800", row.group_jid, type, res.ts);
-  if (dup) return;
+  // الأول نقرا الكالندر الفعلي: ممكن إنت كنت ضايف الميعاد ده بإيدك
+  await events.refreshFromGcal({ force: true }); // دايمًا قراءة طازة: ممكن تكون لسه ضايف الميعاد من لحظات
+  const dup = events.findDuplicate({ title, type, startTs: res.ts });
+  if (dup) {
+    if (events.sameDetails(dup, { startTs: res.ts, allDay: res.allDay }) || (res.allDay && !dup.all_day)) {
+      await tell(`ℹ️ *الميعاد ده موجود عندك بالفعل* (مضفتش حاجة)\n${events.line(dup, now)}\n${snippet(row, text)}`);
+      return;
+    }
+    const alt = { title, type, startTs: res.ts, allDay: res.allDay, endTs: ev.duration_min ? res.ts + Number(ev.duration_min) * 60 : undefined, ...base, confidence: conf };
+    const p = await events.create({ ...base, title: dup.title, type: dup.type, startTs: res.ts, allDay: res.allDay, confidence: conf, status: 'pending', pendingAction: { action: 'update', targetId: dup.id, changes: { startTs: res.ts, allDay: res.allDay }, alt } });
+    await tell(`🔎 *لقيت ميعاد شبهه عندك على الكالندر* (#${p.id})\nعندك: ${events.line(dup, now)}\nالأدمن: ${events.TYPE_AR[type]}: ${title} — ${T.describe(res.ts, now, res.allDay)}${res.ambiguous ? ' (مش متأكد من ص/م)' : ''}\n${snippet(row, text)}\nرد: "تمام" أحدّث ميعادك الموجود | "ضيفه جديد" | "لأ" أسيبه زي ما هو.`);
+    return;
+  }
   const startInfo = { startTs: res.ts, allDay: res.allDay };
   const auto = action === 'create' && conf >= cfg.calendar.autoConfidence && !res.ambiguous;
   if (auto) {

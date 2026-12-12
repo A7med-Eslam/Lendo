@@ -75,7 +75,16 @@ async function main() {
   purgeOld();
   setInterval(purgeOld, 6 * 3600 * 1000).unref();
   reminders.start(); // التذكيرات شغالة حتى لو حسابك الشخصي مش مفعّل
-  setInterval(() => { events.expirePending(); events.syncUnsynced().catch((e) => log.error('syncUnsynced', e)); }, 5 * 60 * 1000).unref();
+  const syncJob = async () => {
+    try {
+      events.expirePending();
+      await events.syncUnsynced();
+      await events.refreshFromGcal({ force: true }); // أحداثك اليدوية + أي تعديل أو حذف إنت عملته في Google
+      for (const n of events.takeNotes()) await require('./output').toOwner(n).catch(() => {});
+    } catch (e) { log.error('syncJob', e); }
+  };
+  setInterval(syncJob, 10 * 60 * 1000).unref();
+  setTimeout(syncJob, 45 * 1000).unref();
   await sessions.startSession({ name: 'bot', phone: settings.botPhone, onMessage: router.onMessages, onOpen: onBotOpen });
   if (settings.enableMain) {
     // حسابك الشخصي: قراءة فقط. مفيش أي دالة إرسال متاحة عليه (sessions.makeReadOnly)

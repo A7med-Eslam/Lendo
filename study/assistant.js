@@ -27,7 +27,7 @@ const SYSTEM = `أنت "ليندو"، مساعد شخصي لطالب جامعي 
 - اتكلم بالعامية المصرية.
 - استخدم id من القوايم لو الشخص أشار لحاجة موجودة ("الكويز"، "التذكير التاني"، "رقم 5").
 - لو الطلب ناقص معلومة أساسية (الساعة مثلًا) اسأل سؤال واحد قصير بـ intent=clarify.
-- لو في مواعيد "مستنية تأكيد" وكلامه "تمام/ايوه/اه/ضيفه" = confirm yes، و"لأ/مش عايز/سيبك" = confirm no.
+- لو في مواعيد "مستنية تأكيد" وكلامه "تمام/ايوه/اه/ضيفه/حدّثه" = confirm yes، و"لأ/مش عايز/سيبك" = confirm no، و"ضيفه جديد/ضيفه كميعاد تاني/كمان واحد" = confirm new.
 اطلع JSON بس. الأشكال المسموحة:
 {"intent":"reminder_create","text":"نص التذكير","when":<when>}
 {"intent":"reminder_list"}
@@ -37,7 +37,7 @@ const SYSTEM = `أنت "ليندو"، مساعد شخصي لطالب جامعي 
 {"intent":"event_update","target_id":null,"text":null,"title":null,"when":<when أو null>}
 {"intent":"event_cancel","target_id":null,"text":null}
 {"intent":"event_list","range":"today|tomorrow|week|month|all"}
-{"intent":"confirm","answer":"yes|no","id":null}
+{"intent":"confirm","answer":"yes|no|new","id":null}
 {"intent":"summary_now"}
 {"intent":"files_list","days":3}
 {"intent":"chat","reply":"رد قصير"}
@@ -61,7 +61,7 @@ const recentTurns = () => db.all('SELECT role, text FROM assistant_log WHERE ts 
 // ---------- السياق ----------
 function pendingDesc(p, now) {
   const a = p.pending_action ? JSON.parse(p.pending_action) : { action: 'create' };
-  const act = a.action === 'update' ? 'تعديل' : a.action === 'cancel' ? 'إلغاء' : 'إضافة';
+  const act = a.action === 'update' ? (a.alt ? 'تحديث ميعادك الموجود' : 'تعديل') : a.action === 'cancel' ? 'إلغاء' : 'إضافة';
   return `${act}: ${p.title} — ${T.describe(p.start_ts, now, !!p.all_day)}`;
 }
 
@@ -161,8 +161,11 @@ const handlers = {
     const r = T.resolveWhen(i.when, { ref: c.ts, mode: 'event' });
     if (r.error) return whenErr(r.error);
     const type = events.TYPES.includes(i.type) ? i.type : 'other';
+    await events.refreshFromGcal({ force: true });
+    const dup = events.findDuplicate({ title, type, startTs: r.ts });
+    if (dup && events.sameDetails(dup, { startTs: r.ts, allDay: r.allDay })) return `ℹ️ الميعاد ده موجود بالفعل: ${events.line(dup, c.now)}\n(#${dup.id}) مضفتش حاجة جديدة.`;
     const res = await events.create({ title, type, startTs: r.ts, allDay: r.allDay, endTs: i.duration_min ? r.ts + Number(i.duration_min) * 60 : undefined, confidence: 1 });
-    return `📅 *ضفت الميعاد* (#${res.id})\n${events.TYPE_AR[type]}: ${title}\n🕒 ${T.describe(r.ts, c.now, r.allDay)}${ambNote(r)}\n${syncNote(res)}`;
+    return `📅 *ضفت الميعاد* (#${res.id})\n${events.TYPE_AR[type]}: ${title}\n🕒 ${T.describe(r.ts, c.now, r.allDay)}${ambNote(r)}${dup ? `\n⚠️ في ميعاد شبهه عندك: ${events.line(dup, c.now)} (#${dup.id})` : ''}\n${syncNote(res)}`;
   },
 
   async event_update(i, c) {
@@ -209,7 +212,7 @@ const handlers = {
     if (!target && pend.length === 1) [target] = pend;
     if (!target) return `في أكتر من ميعاد مستني ردك، حدد بالرقم:\n${pend.map((p) => `#${p.id} ${pendingDesc(p, c.now)}`).join('\n')}`;
     if (i.answer === 'no') { events.rejectPending(target.id); return `👍 تمام، تجاهلت: ${target.title}`; }
-    const r = await events.confirmPending(target.id);
+    const r = await events.confirmPending(target.id, { asNew: i.answer === 'new' });
     if (!r.ok) return 'مش لاقي الميعاد ده (يمكن اتشال).';
     if (r.kind === 'update') return `✏️ اتعدّل: ${events.line(r.after, c.now)}\n${syncNote(r)}`;
     if (r.kind === 'cancel') return `🗑️ اتلغى: ${events.line(r.event, c.now)}`;

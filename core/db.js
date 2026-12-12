@@ -133,6 +133,11 @@ const MIGRATIONS = [
     text TEXT NOT NULL
   );
   `,
+  `
+  ALTER TABLE calendar_events ADD COLUMN origin TEXT NOT NULL DEFAULT 'bot';
+  ALTER TABLE calendar_events ADD COLUMN gcal_updated TEXT;
+  CREATE INDEX idx_events_gcal ON calendar_events (gcal_id);
+  `,
 ];
 
 const clean = (params) => params.map((p) => (p === undefined ? null : p));

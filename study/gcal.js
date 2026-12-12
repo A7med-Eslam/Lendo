@@ -95,6 +95,22 @@ async function api(method, path, body, query) {
 }
 
 const iso = (ts) => new Date(ts * 1000).toISOString();
+const T = require('./timeparse');
+
+// حدث Google -> شكل بسيط
+function parseItem(it) {
+  const allDay = !!it.start?.date;
+  const conv = (o) => {
+    if (!o) return null;
+    if (o.date) { const [y, m, d] = o.date.split('-').map(Number); return T.toTs(y, m, d, 0, 0); }
+    return Math.floor(new Date(o.dateTime).getTime() / 1000);
+  };
+  const startTs = conv(it.start);
+  return {
+    gcalId: it.id, title: it.summary || '(بدون عنوان)', startTs, endTs: conv(it.end) || startTs + 3600, allDay,
+    updated: it.updated || null, status: it.status, recurring: !!it.recurringEventId, tracked: !!it.extendedProperties?.private?.lendo,
+  };
+}
 
 function toBody(ev) {
   const body = {
@@ -122,4 +138,20 @@ module.exports = {
   remove: async (gcalId) => { try { await api('DELETE', `/events/${encodeURIComponent(gcalId)}`); } catch (e) { if (e.status !== 404 && e.status !== 410) throw e; } },
   get: (gcalId) => api('GET', `/events/${encodeURIComponent(gcalId)}`),
   list: async (fromTs, toTs) => (await api('GET', '/events', null, { timeMin: iso(fromTs), timeMax: iso(toTs), singleEvents: 'true', orderBy: 'startTime', maxResults: '50' })).items || [],
+  // كل الأحداث في الفترة (بيلف على الصفحات، لحد 3 صفحات)
+  listAll: async (fromTs, toTs) => {
+    const out = []; let pageToken;
+    for (let i = 0; i < 3; i++) {
+      const q = { timeMin: iso(fromTs), timeMax: iso(toTs), singleEvents: 'true', orderBy: 'startTime', maxResults: '250' };
+      if (pageToken) q.pageToken = pageToken;
+      const j = await api('GET', '/events', null, q);
+      out.push(...(j.items || []));
+      pageToken = j.nextPageToken;
+      if (!pageToken) break;
+    }
+    return out;
+  },
+  // تعديل الميعاد بس (للأحداث اللي إنت عملتها بنفسك: منلمسش عنوانها ولا وصفها ولا تنبيهاتها)
+  patchTimes: async (gcalId, ev) => api('PATCH', `/events/${encodeURIComponent(gcalId)}`, (({ start, end }) => ({ start, end }))(toBody(ev))),
+  parseItem,
 };
