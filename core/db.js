@@ -112,6 +112,27 @@ const MIGRATIONS = [
   ALTER TABLE messages ADD COLUMN transcript TEXT;
   ALTER TABLE messages ADD COLUMN mentions_me INTEGER NOT NULL DEFAULT 0;
   `,
+  `
+  ALTER TABLE reminders ADD COLUMN kind TEXT NOT NULL DEFAULT 'user';
+  ALTER TABLE reminders ADD COLUMN event_id INTEGER;
+  ALTER TABLE reminders ADD COLUMN sent_ts INTEGER;
+  ALTER TABLE calendar_events ADD COLUMN type TEXT NOT NULL DEFAULT 'other';
+  ALTER TABLE calendar_events ADD COLUMN status TEXT NOT NULL DEFAULT 'active';
+  ALTER TABLE calendar_events ADD COLUMN course TEXT;
+  ALTER TABLE calendar_events ADD COLUMN all_day INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE calendar_events ADD COLUMN confidence REAL;
+  ALTER TABLE calendar_events ADD COLUMN source_text TEXT;
+  ALTER TABLE calendar_events ADD COLUMN pending_action TEXT;
+  ALTER TABLE calendar_events ADD COLUMN sync_error TEXT;
+  ALTER TABLE calendar_events ADD COLUMN created_ts INTEGER;
+  CREATE INDEX idx_events_status ON calendar_events (status, start_ts);
+  CREATE TABLE assistant_log (
+    id INTEGER PRIMARY KEY,
+    ts INTEGER NOT NULL,
+    role TEXT NOT NULL,
+    text TEXT NOT NULL
+  );
+  `,
 ];
 
 const clean = (params) => params.map((p) => (p === undefined ? null : p));

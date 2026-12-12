@@ -39,6 +39,26 @@ module.exports = {
     ],
   },
 
+  // التقويم والتذكيرات
+  calendar: {
+    timeZone: 'Africa/Cairo',
+    durationMin: { exam: 120, quiz: 60, assignment: 30, lecture: 90, section: 90, other: 60 },
+    autoConfidence: 0.8, // أقل من كده: بيسألك قبل الإضافة
+    // تذكيرات واتساب قبل الحدث (بالدقايق)
+    remindBefore: { exam: [1440, 120], quiz: [1440, 120], assignment: [1440, 180], lecture: [60], section: [60], other: [60] },
+    // تنبيهات Google Calendar نفسها
+    gcalReminders: [{ method: 'popup', minutes: 1440 }, { method: 'popup', minutes: 60 }],
+    extractMaxAgeHours: 48, // مش بنحلل رسايل أقدم من كده
+    pendingTtlHours: 72, // الحدث المحتمل بيتشال لو مفيش رد
+  },
+
+  // المساعد (الكلام الطبيعي في الخاص)
+  assistant: {
+    maxMessageAgeHours: 12,
+    contextTurns: 8,
+    contextTtlHours: 6,
+  },
+
   // تفريغ الفويس (Groq Whisper)
   voice: {
     maxSeconds: 240, // أطول من كده منفرّغهوش

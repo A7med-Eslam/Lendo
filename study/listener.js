@@ -6,6 +6,7 @@ const log = require('../core/logger');
 const groups = require('./groups');
 const alerts = require('./alerts');
 const voice = require('./voice');
+const extractor = require('./extractor');
 const { parse, looksLikeAll } = require('./parser');
 
 const tsOf = (msg) => {
@@ -29,7 +30,7 @@ async function handle(msg, readSock) {
     if (Number(r.changes)) {
       stats.edits++;
       const row = db.get('SELECT id FROM messages WHERE group_jid = ? AND wa_id = ?', jid, p.targetId);
-      if (row) safe(alerts.checkMessage(row.id)); // ممكن التعديل ضاف اسمك
+      if (row) { safe(alerts.checkMessage(row.id)); extractor.rescanAfterEdit(row.id); } // ممكن التعديل ضاف اسمك أو غيّر ميعاد
     }
     return;
   }
@@ -68,6 +69,7 @@ async function handle(msg, readSock) {
     voice.enqueue({ id, msg, seconds: m.seconds, size: m.size, mime: m.mime }); // التنبيه بيتفحص بعد التفريغ
   } else if (!fromMe) {
     safe(alerts.checkMessage(id));
+    extractor.scan(id); // لو الأدمن أعلن ميعاد (بيتفحص جوه)
   }
 }
 

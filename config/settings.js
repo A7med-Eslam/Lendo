@@ -49,6 +49,13 @@ module.exports = {
     token: env.GITHUB_TOKEN || '',
   },
 
+  // Google Calendar (Service Account): الملف أو الـ JSON في .env + إيميل التقويم المتشارك مع الـ service account
+  google: {
+    saJson: env.GOOGLE_SA_JSON || '', // JSON كامل (أو base64)
+    saFile: env.GOOGLE_SA_FILE || path.join(ROOT, 'data', 'google-sa.json'),
+    calendarId: env.GOOGLE_CALENDAR_ID || '',
+  },
+
   // أوامر أقدم من كده (بالثواني) بتتجاهل، عشان رسايل ما بعد الـ restart متتنفذش تاني
   maxCommandAgeSec: 60,
 

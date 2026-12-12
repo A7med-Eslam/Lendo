@@ -9,6 +9,8 @@ const db = require('./db');
 const groups = require('../study/groups');
 const listener = require('../study/listener');
 const scheduler = require('../study/scheduler');
+const reminders = require('../study/reminders');
+const events = require('../study/events');
 const output = require('./output');
 const registry = require('./registry');
 const announcer = require('./announcer');
@@ -72,6 +74,8 @@ async function main() {
   registry.load();
   purgeOld();
   setInterval(purgeOld, 6 * 3600 * 1000).unref();
+  reminders.start(); // التذكيرات شغالة حتى لو حسابك الشخصي مش مفعّل
+  setInterval(() => { events.expirePending(); events.syncUnsynced().catch((e) => log.error('syncUnsynced', e)); }, 5 * 60 * 1000).unref();
   await sessions.startSession({ name: 'bot', phone: settings.botPhone, onMessage: router.onMessages, onOpen: onBotOpen });
   if (settings.enableMain) {
     // حسابك الشخصي: قراءة فقط. مفيش أي دالة إرسال متاحة عليه (sessions.makeReadOnly)

@@ -35,6 +35,7 @@ async function processJob({ id, msg, seconds, size, mime }) {
   }
   if (transcript) db.run('UPDATE messages SET transcript = ? WHERE id = ?', transcript, id);
   await require('./alerts').checkMessage(id); // الفحص بعد التفريغ دايمًا
+  require('./extractor').scan(id); // وفويس الأدمن ممكن يكون فيه ميعاد
 }
 
 async function pump() {

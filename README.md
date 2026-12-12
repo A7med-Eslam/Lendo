@@ -28,6 +28,9 @@ study/
   listener.js, parser.js, groups.js    # قراءة وحفظ رسايل الجروبات المتراقبة
   summarizer.js, prompts.js, format.js # التلخيص
   alerts.js, voice.js                  # التنبيهات الفورية وتفريغ الفويس
+  assistant.js, timeparse.js           # المساعد بالكلام الطبيعي وحساب التواريخ
+  reminders.js, events.js, gcal.js     # التذكيرات والمواعيد وGoogle Calendar
+  extractor.js                         # استخراج المواعيد من رسايل الأدمنز
   scheduler.js                         # مواعيد الملخصات + ملخص العدد + التعويض
   commands/                            # !watch و !summary
 config/ai.js          # المزودين والموديلات والحدود
@@ -62,3 +65,11 @@ CHANGELOG.json        # ملاحظات كل إصدار (بتتبعت على Test
 - حط المفاتيح في `.env` على الاستضافة (`STUDY_GROQ_API_KEYS` و`STUDY_MISTRAL_API_KEYS`)، وبعدها `!ai test` للتأكد.
 - حدود Groq بتتحسب على الحساب/المنظمة، فإضافة أكتر من مفتاح من نفس الحساب مش بتزود الحد.
 - خطة Mistral المجانية ممكن تستخدم الطلبات في التدريب، عشان كده الأرقام والإيميلات بتتخفى قبل الإرسال (الروابط بتفضل).
+
+## Google Calendar (مرة واحدة)
+1. console.cloud.google.com: اعمل Project، وفعّل **Google Calendar API**.
+2. IAM & Admin > Service Accounts > Create. بعد ما تتعمل: Keys > Add key > JSON، وحمّل الملف.
+3. افتح Google Calendar (من الكمبيوتر) > إعدادات التقويم بتاعك > **Share with specific people** > ضيف إيميل الـ service account (`...@...iam.gserviceaccount.com`) بصلاحية **Make changes to events**.
+4. على الاستضافة: ارفع الملف كـ `data/google-sa.json` (أو حط محتواه في `GOOGLE_SA_JSON`)، وحط في `.env`: `GOOGLE_CALENDAR_ID=إيميل-تقويمك`.
+5. اكتب `!gcal test` في الخاص: لازم يطلع ✅ لإضافة وقراءة وحذف ميعاد تجريبي.
+- الـ service account مش بيقدر يدعو حد للميعاد (ده قيد من Google)، بس بيضيف ويعدّل ويحذف.

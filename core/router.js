@@ -1,10 +1,12 @@
 'use strict';
 // يستقبل الرسايل، يتعرف على الأوامر (!) ويتأكد من الصلاحيات، وينفذ
 const settings = require('../config/settings');
+const cfgStudy = require('../config/study');
 const state = require('./state');
 const log = require('./logger');
 const output = require('./output');
 const registry = require('./registry');
+const assistant = require('../study/assistant');
 
 const seen = new Set();
 
@@ -67,13 +69,29 @@ async function replyTo(cmd, ctx, text, where) {
   return output.sendText(state.get('logGroup') || ctx.jid, text); // 'log'
 }
 
+// رسالة عادية (مش أمر) في الخاص من الأونر => المساعد (تذكيرات، مواعيد، ملخص...)
+async function handleChat({ sock, readSock, msg, jid, text }) {
+  if (!text || jid.endsWith('@g.us')) return;
+  const id = msg.key.id;
+  if (seen.has(id)) return;
+  seen.add(id);
+  if (seen.size > 500) seen.delete(seen.values().next().value);
+  if (state.get('handledIds', []).includes(id)) return;
+  const ts = Number(msg.messageTimestamp?.toString?.() ?? msg.messageTimestamp) || 0;
+  if (ts && Date.now() / 1000 - ts > cfgStudy.assistant.maxMessageAgeHours * 3600) return;
+  const sender = await resolveSender(readSock || sock, msg);
+  if (!isOwner(sender)) return;
+  state.set('handledIds', [...state.get('handledIds', []), id].slice(-100));
+  await assistant.handle({ text, ts, reply: (t) => output.sendText(jid, t) });
+}
+
 async function handleOne({ sock, readSock, msg }) {
   if (!msg.message || msg.key.fromMe) return;
   const jid = msg.key.remoteJid;
   if (!jid || jid.endsWith('@broadcast') || jid.endsWith('@newsletter')) return;
 
   const text = extractText(msg).trim();
-  if (!text.startsWith(settings.prefix)) return;
+  if (!text.startsWith(settings.prefix)) return handleChat({ sock, readSock, msg, jid, text });
 
   const id = msg.key.id;
   if (seen.has(id)) return;
