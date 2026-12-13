@@ -4,7 +4,9 @@ const db = require('../core/db');
 const log = require('../core/logger');
 const ai = require('../ai');
 const cfg = require('../config/study');
+const state = require('../core/state');
 const groups = require('./groups');
+const quick = require('./quick');
 const reminders = require('./reminders');
 const events = require('./events');
 const T = require('./timeparse');
@@ -27,6 +29,9 @@ const SYSTEM = `أنت "ليندو"، مساعد شخصي لطالب جامعي 
 - اتكلم بالعامية المصرية.
 - استخدم id من القوايم لو الشخص أشار لحاجة موجودة ("الكويز"، "التذكير التاني"، "رقم 5").
 - لو الطلب ناقص معلومة أساسية (الساعة مثلًا) اسأل سؤال واحد قصير بـ intent=clarify.
+- لو في ساعة مذكورة (حتى من غير ص/م أو من غير يوم) اعمل reminder_create فورًا: الكود هو اللي بيختار اليوم وص/م. ممنوع تسأل "امتى" أو "ص ولا م".
+- ممنوع الفصحى نهائيًا (ماذا، متى، تريد، يمكنني...). اتكلم عامية مصرية بس، وبجمل قصيرة.
+- لو رسالته كلمة قصيرة (م، ص، بكرة، 9) وآخر سؤال ليك كان عن الوقت، كمّل الطلب اللي قبله بدل ما تسأل تاني.
 - لو في مواعيد "مستنية تأكيد" وكلامه "تمام/ايوه/اه/ضيفه/حدّثه" = confirm yes، و"لأ/مش عايز/سيبك" = confirm no، و"ضيفه جديد/ضيفه كميعاد تاني/كمان واحد" = confirm new.
 اطلع JSON بس. الأشكال المسموحة:
 {"intent":"reminder_create","text":"نص التذكير","when":<when>}
@@ -45,6 +50,7 @@ const SYSTEM = `أنت "ليندو"، مساعد شخصي لطالب جامعي 
 ${WHEN}
 أمثلة:
 "فكرني أسلم الاسايمنت الساعة 4" => {"intent":"reminder_create","text":"أسلم الاسايمنت","when":{"time":{"hour":4,"minute":0,"period":null}}}
+"فكرني الساعة 9:30 ابعت ل كلود" => {"intent":"reminder_create","text":"أبعت لكلود","when":{"time":{"hour":9,"minute":30,"period":null}}}
 "فكرني بعد ساعتين أذاكر" => {"intent":"reminder_create","text":"أذاكر","when":{"relative":{"hours":2}}}
 "فكرني بكرة 9 الصبح اكلم الدكتور" => {"intent":"reminder_create","text":"أكلم الدكتور","when":{"date":{"kind":"tomorrow"},"time":{"hour":9,"minute":0,"period":"am"}}}
 "ضيف كويز ميكرو الاتنين الساعة 4 العصر" => {"intent":"event_create","title":"كويز ميكرو","type":"quiz","when":{"date":{"kind":"weekday","weekday":"mon"},"time":{"hour":4,"minute":0,"period":"pm"}},"duration_min":null}
@@ -124,9 +130,10 @@ function rangeOf(range, now) {
 const handlers = {
   async reminder_create(i, c) {
     const text = clip(i.text, 200);
-    if (!text) return 'عايزني أفكرك بإيه؟';
+    if (!text) { c.setPending({ ...i, intent: 'reminder_create' }); return 'عايزني أفكرك بإيه؟'; }
     const r = T.resolveWhen(i.when, { ref: c.ts, mode: 'reminder' });
-    if (r.error) return whenErr(r.error);
+    if (r.error) { if (['time_missing', 'no_when'].includes(r.error)) c.setPending({ ...i, intent: 'reminder_create', text }); return whenErr(r.error); }
+    c.clearPending();
     const id = reminders.create({ text, dueTs: r.ts });
     return `✅ هفكرك: ${text}\n🕒 ${T.describe(r.ts, c.now)} (${T.relativeAr(r.ts - c.now)})${ambNote(r)}\n(#${id})`;
   },
@@ -159,7 +166,8 @@ const handlers = {
     const title = clip(i.title, 120);
     if (!title) return 'اسم الميعاد إيه؟';
     const r = T.resolveWhen(i.when, { ref: c.ts, mode: 'event' });
-    if (r.error) return whenErr(r.error);
+    if (r.error) { if (r.error === 'no_when') c.setPending({ ...i, intent: 'event_create', title }); return whenErr(r.error); }
+    c.clearPending();
     const type = events.TYPES.includes(i.type) ? i.type : 'other';
     await events.refreshFromGcal({ force: true });
     const dup = events.findDuplicate({ title, type, startTs: r.ts });
@@ -247,31 +255,15 @@ const handlers = {
   clarify(i) { return clip(i.question, 300) || 'ممكن توضح أكتر؟'; },
 };
 
-const HELP = 'مفهمتش 😅 جرب مثلًا:\n• فكرني أسلم الاسايمنت الساعة 4\n• ضيف كويز ميكرو الاتنين الساعة 4 العصر\n• ايه مواعيد الأسبوع ده\n• لخصلي اللي حصل';
+const HELP = 'مش فاهم قصدك 😅 قولي عايزني أعمل إيه؟ مثلًا:\n• فكرني أسلم الاسايمنت الساعة 4\n• ضيف كويز ميكرو الاتنين الساعة 4 العصر\n• ايه مواعيد الأسبوع ده\n• لخصلي اللي حصل';
+const MSA = /(ماذا|هل تريد|تريد\s|تريد$|كيف يمكنني|يمكنني|متى تريد|سأقوم|أنا هنا لمساعدتك|بالتأكيد|بكل سرور)/;
 
-async function handle({ text, ts, reply }) {
-  const now = nowTs();
-  text = T.normDigits(text).trim();
-  if (!text) return;
-  const c = { ts: Math.min(ts || now, now), now, say: reply };
-
-  let out;
-  try {
-    out = await ai.study.chat({
-      task: 'parse', json: true, maxTokens: 700, effort: 'medium',
-      messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content: `${contextText(now)}\n\nرسالته الجديدة:\n"""\n${clip(text, 600)}\n"""` }],
-    });
-  } catch (e) {
-    log.warn(`المساعد: الـ AI مش متاح: ${e.message}`);
-    await reply('⚠️ مقدرتش أفهم دلوقتي (الـ AI مش متاح). جرّب كمان شوية، أو استخدم الأوامر (!remind و!events).');
-    return;
-  }
-
-  const intent = out.data && typeof out.data === 'object' ? out.data : {};
+async function execute(intent, c, text, reply) {
   const fn = handlers[intent.intent];
   let answer;
   try {
     answer = fn ? await fn(intent, c) : HELP;
+    if (['chat', 'clarify'].includes(intent.intent) && MSA.test(answer || '')) answer = HELP; // الرد بالفصحى مش شخصية ليندو
   } catch (e) {
     log.error('assistant', e);
     answer = `⚠️ حصل خطأ: ${clip(e.message, 120)}`;
@@ -280,4 +272,54 @@ async function handle({ text, ts, reply }) {
   if (answer) { logTurn('assistant', answer); await reply(answer); }
 }
 
-module.exports = { handle, handlers, SYSTEM, contextText };
+async function handle({ text, ts, reply }) {
+  const now = nowTs();
+  text = T.normDigits(text).trim();
+  if (!text) return;
+  const c = {
+    ts: Math.min(ts || now, now), now, say: reply,
+    setPending: (intent) => state.set('assistantPending', { intent, at: now }),
+    clearPending: () => state.set('assistantPending', null),
+  };
+
+  // 1) رد على سؤال كان معلّق ("الساعة كام؟" => "م" أو "9:30 م")
+  const pend = state.get('assistantPending');
+  if (pend) {
+    state.set('assistantPending', null);
+    if (now - pend.at < 600) {
+      const frag = quick.fragment(text);
+      let intent = null;
+      if (frag) {
+        const when = quick.merge(pend.intent.when, frag);
+        if (when) intent = { ...pend.intent, when };
+      } else if (pend.intent.intent === 'reminder_create' && !pend.intent.text && text.length >= 2) {
+        intent = { ...pend.intent, text: clip(text, 200) }; // كان ناقص نص التذكير
+      }
+      if (intent) return execute(intent, c, text, reply);
+    }
+  }
+
+  // 2) تذكير واضح ("فكرني الساعة 9:30 ...") بيتفهم بالكود من غير AI
+  const q = quick.reminder(text);
+  if (q) return execute(q, c, text, reply);
+
+  // 3) رسالة قصيرة جدًا من غير سياق
+  if (text.replace(/[\s.!؟?،,]/g, '').length <= 2) return execute({ intent: 'unknown' }, c, text, reply);
+
+  // 4) باقي الطلبات: الـ AI بيفهم النية
+  let out;
+  try {
+    out = await ai.study.chat({
+      task: 'assistant', json: true, maxTokens: 700, effort: 'medium',
+      messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content: `${contextText(now)}\n\nرسالته الجديدة:\n"""\n${clip(text, 600)}\n"""` }],
+    });
+  } catch (e) {
+    log.warn(`المساعد: الـ AI مش متاح: ${e.message}`);
+    await reply('⚠️ مقدرتش أفهم دلوقتي (الـ AI مش متاح). جرّب كمان شوية، أو استخدم الأوامر (!remind و!events).');
+    return;
+  }
+  const intent = out.data && typeof out.data === 'object' ? out.data : {};
+  return execute(intent, c, text, reply);
+}
+
+module.exports = { handle, handlers, SYSTEM, contextText, HELP };

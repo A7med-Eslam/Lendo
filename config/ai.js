@@ -29,6 +29,9 @@ module.exports = {
     test: [['groq', 'openai/gpt-oss-120b'], ['mistral', 'mistral-small-latest']],
     parse: [['groq', 'openai/gpt-oss-20b'], ['groq', 'openai/gpt-oss-120b'], ['mistral', 'mistral-small-latest']],
     summary: [['groq', 'openai/gpt-oss-120b'], ['mistral', 'mistral-large-latest']],
+    // المساعد واستخراج المواعيد: الدقة أهم من السرعة، فبنبدأ بالموديل الكبير
+    assistant: [['groq', 'openai/gpt-oss-120b'], ['mistral', 'mistral-large-latest'], ['groq', 'openai/gpt-oss-20b']],
+    extract: [['groq', 'openai/gpt-oss-120b'], ['mistral', 'mistral-large-latest'], ['groq', 'openai/gpt-oss-20b']],
   },
 
   // تفريغ الصوت (Groq Whisper): الحد اليومي 28800 ثانية صوت، 20 طلب في الدقيقة

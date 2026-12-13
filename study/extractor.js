@@ -166,7 +166,7 @@ async function doScan(rowId) {
   const existing = events.candidatesFor(row.group_jid);
   let out;
   try {
-    out = await ai.study.chat({ task: 'parse', json: true, maxTokens: 900, effort: 'medium', messages: promptFor(row, text, existing) });
+    out = await ai.study.chat({ task: 'extract', json: true, maxTokens: 900, effort: 'medium', messages: promptFor(row, text, existing) });
   } catch (e) {
     db.run('DELETE FROM alerts_sent WHERE group_jid = ? AND wa_id = ? AND kind = ?', row.group_jid, row.wa_id, 'evscan');
     const n = (retryCount.get(rowId) || 0) + 1;
