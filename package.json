@@ -1,6 +1,6 @@
 {
   "name": "lendo",
-  "version": "1.5.2",
+  "version": "1.6.0",
   "description": "Lendo - WhatsApp study assistant and group bot",
   "main": "index.js",
   "scripts": {

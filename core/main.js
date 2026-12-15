@@ -10,6 +10,9 @@ const groups = require('../study/groups');
 const listener = require('../study/listener');
 const scheduler = require('../study/scheduler');
 const reminders = require('../study/reminders');
+const pipeline = require('../chat/pipeline');
+const moderation = require('../chat/moderation');
+const chatMemory = require('../chat/memory');
 const events = require('../study/events');
 const output = require('./output');
 const registry = require('./registry');
@@ -85,7 +88,9 @@ async function main() {
   };
   setInterval(syncJob, 10 * 60 * 1000).unref();
   setTimeout(syncJob, 45 * 1000).unref();
-  await sessions.startSession({ name: 'bot', phone: settings.botPhone, onMessage: router.onMessages, onOpen: onBotOpen });
+  moderation.start(); // إشعارات انتهاء التايم أوت
+  chatMemory.start();
+  await sessions.startSession({ name: 'bot', phone: settings.botPhone, onMessage: router.onMessages, onOpen: onBotOpen, events: pipeline.events });
   if (settings.enableMain) {
     // حسابك الشخصي: قراءة فقط. مفيش أي دالة إرسال متاحة عليه (sessions.makeReadOnly)
     await sessions.startSession({

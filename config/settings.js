@@ -60,5 +60,5 @@ module.exports = {
   maxCommandAgeSec: 60,
 
   // حماية حساب البوت: أقصى عدد رسايل في الدقيقة + تأخير عشوائي بينهم (مللي ثانية)
-  send: { maxPerMinute: 20, minDelayMs: 900, maxDelayMs: 2200 },
+  send: { maxPerMinute: 20, minDelayMs: 900, maxDelayMs: 2200, fastMaxPerMinute: 45, fastMinDelayMs: 250, fastMaxDelayMs: 700 },
 };

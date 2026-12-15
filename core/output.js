@@ -32,7 +32,37 @@ function openSock() {
   return s.sock;
 }
 
-const sendText = (jid, text, extra = {}) => enqueue(() => openSock().sendMessage(jid, { text, ...extra }));
+// مسار سريع لأفعال الإدارة (مسح/ريأكشن/إعلان تايم أوت): أقل تأخير، وحد أعلى منفصل
+let fastQueue = Promise.resolve();
+let fastLast = 0;
+const fastStamps = [];
+function enqueueFast(fn) {
+  const p = fastQueue.then(async () => {
+    let now = Date.now();
+    while (fastStamps.length && now - fastStamps[0] > 60000) fastStamps.shift();
+    if (fastStamps.length >= settings.send.fastMaxPerMinute) await sleep(60000 - (now - fastStamps[0]) + 50);
+    const wait = fastLast + rand(settings.send.fastMinDelayMs, settings.send.fastMaxDelayMs) - Date.now();
+    if (wait > 0) await sleep(wait);
+    try { return await fn(); } finally { fastLast = Date.now(); fastStamps.push(fastLast); }
+  });
+  fastQueue = p.catch(() => {});
+  return p;
+}
+
+const sendText = (jid, text, extra = {}, opts) => enqueue(() => openSock().sendMessage(jid, { text, ...extra }, opts));
+const deleteFast = (key) => enqueueFast(() => openSock().sendMessage(key.remoteJid, { delete: key }));
+const reactFast = (jid, key, emoji) => enqueueFast(() => openSock().sendMessage(jid, { react: { text: emoji, key } }));
+const sendFast = (jid, text, extra = {}) => enqueueFast(() => openSock().sendMessage(jid, { text, ...extra }));
+
+// "بيكتب..." قبل الرد (بيخلي الرد طبيعي)
+async function typing(jid, ms) {
+  try {
+    const sock = openSock();
+    await sock.sendPresenceUpdate('composing', jid);
+    await sleep(ms);
+    await sock.sendPresenceUpdate('paused', jid);
+  } catch { /* مش مهم */ }
+}
 const deleteMessage = (key) => enqueue(() => openSock().sendMessage(key.remoteJid, { delete: key }));
 
 // جروب Testing. بيرجّع false لو لسه مش متحدد
@@ -53,6 +83,6 @@ async function toOwner(text) {
   return true;
 }
 
-const drain = () => queue;
+const drain = () => Promise.all([queue, fastQueue]);
 
-module.exports = { sendText, deleteMessage, toLog, toOwner, drain };
+module.exports = { sendText, deleteMessage, deleteFast, reactFast, sendFast, typing, toLog, toOwner, drain };

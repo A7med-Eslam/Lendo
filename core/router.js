@@ -7,6 +7,7 @@ const log = require('./logger');
 const output = require('./output');
 const registry = require('./registry');
 const assistant = require('../study/assistant');
+const pipeline = require('../chat/pipeline');
 
 const seen = new Set();
 
@@ -91,6 +92,9 @@ async function handleOne({ sock, readSock, msg }) {
   if (!jid || jid.endsWith('@broadcast') || jid.endsWith('@newsletter')) return;
 
   const text = extractText(msg).trim();
+  if (jid.endsWith('@g.us')) { // كل رسالة جروب: إدارة + دردشة (الأوامر بتكمّل تحت)
+    try { await pipeline.onGroupMessage({ sock, msg, text }); } catch (e) { log.error('pipeline', e); }
+  }
   if (!text.startsWith(settings.prefix)) return handleChat({ sock, readSock, msg, jid, text });
 
   const id = msg.key.id;

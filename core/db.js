@@ -138,6 +138,38 @@ const MIGRATIONS = [
   ALTER TABLE calendar_events ADD COLUMN gcal_updated TEXT;
   CREATE INDEX idx_events_gcal ON calendar_events (gcal_id);
   `,
+  `
+  CREATE TABLE banned_items (
+    id INTEGER PRIMARY KEY,
+    kind TEXT NOT NULL,
+    hash TEXT NOT NULL UNIQUE,
+    preview TEXT,
+    created_ts INTEGER NOT NULL
+  );
+  CREATE TABLE member_actions (
+    id INTEGER PRIMARY KEY,
+    group_jid TEXT NOT NULL,
+    user_ids TEXT NOT NULL,
+    mention_jid TEXT,
+    action TEXT NOT NULL,
+    arg TEXT,
+    until_ts INTEGER,
+    created_ts INTEGER NOT NULL,
+    reason TEXT
+  );
+  CREATE INDEX idx_actions_group ON member_actions (group_jid, action);
+  CREATE TABLE chat_groups (
+    jid TEXT PRIMARY KEY,
+    enabled INTEGER NOT NULL DEFAULT 0,
+    updated_ts INTEGER NOT NULL
+  );
+  CREATE TABLE spam_strikes (
+    day TEXT NOT NULL,
+    user_key TEXT NOT NULL,
+    n INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (day, user_key)
+  );
+  `,
 ];
 
 const clean = (params) => params.map((p) => (p === undefined ? null : p));
