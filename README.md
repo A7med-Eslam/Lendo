@@ -1,5 +1,7 @@
 # ليندو (Lendo)
 
+> **English Summary:** Lendo is a self-hosted Node.js (20+) & Baileys WhatsApp bot built for university student cohorts. It features a crash-recovering Supervisor with GitHub auto-updates & rollback, SQLite (`node:sqlite`), multi-provider AI routing with failover and cooldowns (Groq → Mistral), automatic PII redaction before API calls, voice transcription, admin-announcement date extraction with Google Calendar sync, and a full group moderation pipeline.
+
 الأساس: اتصال حساب البوت + نظام التحديث من GitHub + أوامر النظام + قاعدة بيانات + طبقة AI.
 (جزء المذاكرة وجزء الدردشة والإدارة بيتضافوا في الإصدارات الجاية.)
 
